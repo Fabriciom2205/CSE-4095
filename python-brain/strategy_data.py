@@ -3,13 +3,22 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from requests import HTTPError
+
 import market_data
 import sec_client
 
 
 def annual_fundamentals(symbol):
-    cik = sec_client.resolve_cik(symbol)
-    facts = sec_client.company_facts(cik)["facts"].get("us-gaap", {})
+    try:
+        cik = sec_client.resolve_cik(symbol)
+        facts = sec_client.company_facts(cik)["facts"].get("us-gaap", {})
+    except sec_client.UnknownTicker:
+        return []
+    except HTTPError as error:
+        if error.response is not None and error.response.status_code == 404:
+            return []
+        raise
     filings = {}
     for label, tag, unit in (
         ("income", "NetIncomeLoss", "USD"),

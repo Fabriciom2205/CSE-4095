@@ -276,7 +276,7 @@ def sec_company_research(ticker: str, question: str) -> UntrustedResult:
         raise ValueError(excerpts)
     return untrusted_data({
         "ticker": ticker, "cik": cik, "form": "10-K", **filing,
-        "url": f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{filename}",
+        "url": sec_client.filing_document_url(cik, accession, filename),
         "section": "key_sections", "excerpts": excerpts[:12000],
         "excerpts_truncated": len(excerpts) > 12000,
     })

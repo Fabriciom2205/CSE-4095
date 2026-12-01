@@ -97,7 +97,24 @@ def _duration(row):
     return (row[4] - row[3]).days + 1
 
 
-def _statement_lines(rows, mapping, end, period, instant, unit):
+def _cash_flow_quarter(candidates, end, tag, unit):
+    through_quarter = _latest([row for row in candidates if row[4] == end and row[9]
+                               and (165 <= _duration(row) <= 205 or 260 <= _duration(row) <= 290)])
+    if through_quarter is None:
+        return None
+    prior = _latest([row for row in candidates if row[3] == through_quarter[3] and row[9]
+                     and 75 <= (end - row[4]).days <= 105])
+    if prior is None:
+        return None
+    return {
+        "tag": tag, "unit": unit, "value": str(through_quarter[5] - prior[5]), "derived": True,
+        "period_start": (prior[4] + timedelta(days=1)).isoformat(),
+        "sources": [{"accession": row[6], "filed_at": row[7].isoformat(), "role": role}
+                    for row, role in [(through_quarter, "year_to_date"), (prior, "prior_year_to_date")]],
+    }
+
+
+def _statement_lines(rows, mapping, end, period, instant, unit, derive_cash_flow=False):
     lines = {}
     for name, tags in mapping.items():
         for tag in tags:
@@ -112,6 +129,11 @@ def _statement_lines(rows, mapping, end, period, instant, unit):
                 if not any(row[9] for row in current):
                     current = []
             if not current:
+                if derive_cash_flow and period == "quarter":
+                    derived_line = _cash_flow_quarter(candidates, end, tag, unit)
+                    if derived_line is not None:
+                        lines[name] = derived_line
+                        break
                 continue
             observation = _latest(current)
             if observation is None:
@@ -143,7 +165,7 @@ def company_statement(cik, statement, period_end, period, currency):
     return company_statements(cik, statement, [(period_end, period)], currency)[0]
 
 
-def company_statements(cik, statement, periods, currency, *, line_items=()):
+def company_statements(cik, statement, periods, currency, *, line_items=(), use_database=True):
     """Read several fiscal periods with one SQL lookup and one read-through fallback."""
     cik = sec_client._validate_cik(cik)
     if statement not in STATEMENTS:
@@ -161,16 +183,19 @@ def company_statements(cik, statement, periods, currency, *, line_items=()):
             raise ValueError(f"Available lines: {', '.join(mapping)}")
         mapping = {name: mapping[name] for name in line_items}
     periods = [(date.fromisoformat(end), period) for end, period in periods]
-    first_end = min(end - timedelta(days=105) if period == "q4" and not instant else end for end, period in periods)
+    derive_cash_flow = statement == "cash_flow"
+    first_end = min(end - timedelta(days=105)
+                    if (period == "q4" and not instant) or (derive_cash_flow and period == "quarter")
+                    else end for end, period in periods)
     last_end = max(end for end, _ in periods)
     selectors = list(dict.fromkeys((*tag.split(":"), currency) for tags in mapping.values() for tag in tags))
-    rows = _read_facts(cik, selectors, first_end=first_end, last_end=last_end, instant=instant)
-    series = [_statement_lines(rows, mapping, end, period, instant, currency) for end, period in periods]
+    rows = _read_facts(cik, selectors, first_end=first_end, last_end=last_end, instant=instant) if use_database else []
+    series = [_statement_lines(rows, mapping, end, period, instant, currency, derive_cash_flow) for end, period in periods]
     if any(line["value"] is None for lines in series for line in lines.values()):
         edgar = list(_edgar_rows(cik, selectors, first_end, last_end, instant))
         for (end, period), lines in zip(periods, series, strict=True):
             if any(line["value"] is None for line in lines.values()):
-                fallback = _statement_lines(edgar, mapping, end, period, instant, currency)
+                fallback = _statement_lines(edgar, mapping, end, period, instant, currency, derive_cash_flow)
                 lines.update((name, line) for name, line in fallback.items() if line["value"] is not None)
     return [{"cik": cik, "statement": statement, "period": period, "period_end": end.isoformat(), "lines": lines}
             for (end, period), lines in zip(periods, series, strict=True)]

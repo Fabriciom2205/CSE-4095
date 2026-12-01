@@ -2,6 +2,18 @@
 
 This walkthrough runs the Python backend on your machine against the existing project Cloud SQL database. You can test the database and agent from a terminal. To provision a separate database or apply migrations, use the [PostgreSQL administration guide](POSTGRESQL.md).
 
+## Start the laptop demo in one terminal
+
+After installing the prerequisites, signing in with Google Application Default Credentials, and configuring the repository `.env`, run this from the repository root:
+
+```bash
+./ops/start-local.sh
+```
+
+The launcher starts the Cloud SQL Auth Proxy, API, and Vite. It installs the frontend dependencies if Vite is missing. Open `http://127.0.0.1:5173` and press Ctrl+C in the terminal to stop all three services. Set `MONROE_LOCAL_AUTO_CONNECT=1` in `.env` to connect the frontend automatically when the API token is configured.
+
+The launcher defaults to the project’s `mfund-instance` in `us-east1` and proxy port `5434`. If your database URLs use another port, pass the full instance connection name and port, for example `./ops/start-local.sh PROJECT:REGION:INSTANCE 5433`.
+
 ## 1. Install the tools and Python dependencies
 
 Install Python 3.11 or newer, the Google Cloud CLI, the Cloud SQL Auth Proxy v2, and the PostgreSQL command-line client (`psql`). The commands below use Bash on Linux or macOS. [Google Cloud CLI installation](https://docs.cloud.google.com/sdk/docs/install) · [Cloud SQL Auth Proxy installation](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy)

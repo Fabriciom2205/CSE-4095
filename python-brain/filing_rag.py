@@ -117,7 +117,7 @@ def clean_and_chunk_html(
     raw_text = re.sub(r"[ \t]+", " ", raw_text)
 
     # Filter for targeted high-value sections (Business, Risks, MD&A, Financials)
-    body_text = filter_filing_sections(raw_text, section=section)
+    body_text = raw_text if section == "full_text" else filter_filing_sections(raw_text, section=section)
     paragraphs = [p.strip() for p in body_text.split("\n") if p.strip()]
 
     chunks = []
@@ -132,11 +132,12 @@ def clean_and_chunk_html(
             # Preserve overlap for continuity
             overlap_len = 0
             overlap_paras = []
-            for p in reversed(current_chunk):
-                overlap_paras.insert(0, p)
-                overlap_len += len(p)
-                if overlap_len >= chunk_overlap:
-                    break
+            if chunk_overlap:
+                for p in reversed(current_chunk):
+                    overlap_paras.insert(0, p)
+                    overlap_len += len(p)
+                    if overlap_len >= chunk_overlap:
+                        break
             current_chunk = overlap_paras
             current_len = overlap_len
 

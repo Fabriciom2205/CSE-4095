@@ -134,6 +134,20 @@ Use this checklist for handoffs between agents. Keep it up to date.
 * [x] Return to local setup for the class demo and remove the IAP-only implementation from the workspace (see [laptop handoff](docs/notes/2026-11-25-local-demo-setup.md))
 * [x] Document password-bearing database URLs and support token-free local frontend startup through the Vite proxy (see [credential handoff](docs/notes/2026-11-25-local-credential-shortcuts.md))
 * [ ] Automate test-gated image publication and Cloud Run revisions when CI/CD is needed
+* [x] Install Google Cloud CLI and Cloud SQL Auth Proxy locally (see [handoff](docs/notes/2026-11-25-local-gcloud-tools.md))
+* [x] Keep asset navigation out of Phil chat, cover multiple SEC forms, and recover from transcription timeouts (see [handoff](docs/notes/2026-11-25-phil-research-voice-fixes.md))
+* [x] Start the laptop demo with one command (see [handoff](docs/notes/2026-11-25-one-command-local-demo.md))
+* [x] Preserve Phil filing summaries, support historical filing dates, and show price charts for verified events (see [handoff](docs/notes/2026-11-25-phil-historical-filings-and-price-charts.md))
+* [x] Route spoken stock chart requests to market data and prioritize recent news (see [handoff](docs/notes/2026-11-25-phil-spoken-price-chart-routing.md))
+
+* [x] Fix replay validation and history states, explain strategy rules, and render and attribute Phil answers (see [handoff](docs/notes/2026-11-30-strategy-replay-phil-fixes.md))
+* [x] Give Phil deterministic finance calculations (see [handoff](docs/notes/2026-11-30-phil-revenue-and-finance-math.md))
+* [x] Use one research workflow across phrasings and move earnings coverage into shared SEC tools (see [handoff](docs/notes/2026-11-30-phil-general-research.md))
+* [x] Refactor replay and Phil UI boundaries and deduplicate research transport and SEC links (see [handoff](docs/notes/2026-11-30-codebase-refactor.md))
+* [x] Bound Phil tool retries and recover from stalled model streams (see [handoff](docs/notes/2026-11-30-phil-workflow-timeouts.md))
+* [x] Add the shared Ponytail skill for Codex, Antigravity, and OpenCode (see [handoff](docs/notes/2026-12-01-ponytail-skill.md))
+* [x] Ground Phil’s risk follow-ups in current news and open Strategies with plain-language feedback (see [handoff](docs/notes/2026-12-01-phil-news-and-strategy-feedback.md))
+* [x] Package the current workspace changes on `possible-final-version` (see [handoff](docs/notes/2026-12-01-possible-final-version.md))
 
 ---
 
@@ -143,6 +157,19 @@ Keep a reverse-chronological list of session notes here. Whenever you create a n
 
 | Date | Topic / Session | Note Link | Contributors / Agent |
 | :--- | :--- | :--- | :--- |
+| 2026-12-01 | Possible final version branch | [docs/notes/2026-12-01-possible-final-version.md](docs/notes/2026-12-01-possible-final-version.md) | Codex |
+| 2026-12-01 | Phil news and strategy feedback | [docs/notes/2026-12-01-phil-news-and-strategy-feedback.md](docs/notes/2026-12-01-phil-news-and-strategy-feedback.md) | Codex |
+| 2026-12-01 | Shared Ponytail skill | [docs/notes/2026-12-01-ponytail-skill.md](docs/notes/2026-12-01-ponytail-skill.md) | Codex |
+| 2026-11-30 | Phil workflow timeouts | [docs/notes/2026-11-30-phil-workflow-timeouts.md](docs/notes/2026-11-30-phil-workflow-timeouts.md) | Codex |
+| 2026-11-30 | Codebase refactor | [docs/notes/2026-11-30-codebase-refactor.md](docs/notes/2026-11-30-codebase-refactor.md) | Codex |
+| 2026-11-30 | Shared Phil research workflow | [docs/notes/2026-11-30-phil-general-research.md](docs/notes/2026-11-30-phil-general-research.md) | Codex |
+| 2026-11-30 | Phil quarterly revenue and finance math | [docs/notes/2026-11-30-phil-revenue-and-finance-math.md](docs/notes/2026-11-30-phil-revenue-and-finance-math.md) | Codex |
+| 2026-11-30 | Strategy replay, history, and Phil formatting | [docs/notes/2026-11-30-strategy-replay-phil-fixes.md](docs/notes/2026-11-30-strategy-replay-phil-fixes.md) | Codex |
+| 2026-11-25 | Spoken stock chart routing in Phil | [docs/notes/2026-11-25-phil-spoken-price-chart-routing.md](docs/notes/2026-11-25-phil-spoken-price-chart-routing.md) | Codex |
+| 2026-11-25 | Historical filings and price charts in Phil | [docs/notes/2026-11-25-phil-historical-filings-and-price-charts.md](docs/notes/2026-11-25-phil-historical-filings-and-price-charts.md) | Codex |
+| 2026-11-25 | One command for the local demo | [docs/notes/2026-11-25-one-command-local-demo.md](docs/notes/2026-11-25-one-command-local-demo.md) | Codex |
+| 2026-11-25 | Phil filing coverage and voice recovery | [docs/notes/2026-11-25-phil-research-voice-fixes.md](docs/notes/2026-11-25-phil-research-voice-fixes.md) | Codex |
+| 2026-11-25 | Local Google Cloud CLI and SQL proxy | [docs/notes/2026-11-25-local-gcloud-tools.md](docs/notes/2026-11-25-local-gcloud-tools.md) | Codex |
 | 2026-11-25 | Single-file local credentials | [docs/notes/2026-11-25-local-credential-shortcuts.md](docs/notes/2026-11-25-local-credential-shortcuts.md) | Codex |
 | 2026-11-25 | Local demo setup and IAP cleanup | [docs/notes/2026-11-25-local-demo-setup.md](docs/notes/2026-11-25-local-demo-setup.md) | Codex |
 | 2026-11-25 | Cloud Run IAP demo revision deployed | [docs/notes/2026-11-25-cloud-run-iap-deploy.md](docs/notes/2026-11-25-cloud-run-iap-deploy.md) | Codex |

@@ -46,6 +46,14 @@ class FilingNavigationTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertTrue(result["filings"][0]["url"].endswith("/xslF345X05/form4.xml"))
 
+    def test_timeline_can_select_earnings_filings_by_item(self):
+        recent = batch(("8-K", "2025-11-04", CURRENT, "update.htm", "2025-11-03"),
+                       ("8-K", "2025-10-31", PREVIOUS, "results.htm", "2025-10-31"))
+        recent["items"] = ["5.02,9.01", "2.02,9.01"]
+        with patch.object(sec_client, "_submission_batches", return_value=iter([recent])):
+            result = sec_client.filing_timeline(CIK, form="8-K", item="2.02")
+        self.assertEqual([row["accession_number"] for row in result["filings"]], [PREVIOUS])
+
     def test_annual_diff_uses_body_anchors_and_keeps_citations(self):
         filings = [{"accession_number": CURRENT, "filename": "current.htm", "report_date": "2025-09-27"},
                    {"accession_number": PREVIOUS, "filename": "previous.htm", "report_date": "2024-09-28"}]

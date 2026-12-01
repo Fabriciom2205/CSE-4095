@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 
 import backtest
+import sec_client
+from strategy_data import capture_signals
 import market_data
 from strategy import Strategy
 
@@ -24,6 +26,24 @@ def year_fixture() -> dict:
 
 
 class BacktestTests(unittest.TestCase):
+    def test_quality_value_keeps_eligible_symbols_when_a_ticker_has_no_sec_filer(self):
+        def resolve(ticker):
+            if ticker == "SPY":
+                raise sec_client.UnknownTicker("No company matched")
+            return "123"
+
+        strategy = Strategy(("SPY", "TEST"), kind="quality_value")
+        rows = {"NetIncomeLoss": ("USD", 120), "Assets": ("USD", 1000),
+                "EarningsPerShareDiluted": ("USD/shares", 3)}
+        facts = {key: {"units": {unit: [{"start": "2024-01-01", "end": "2024-12-31",
+                                         "filed": "2025-02-01", "form": "10-K", "accn": "test", "val": value}]}}
+                 for key, (unit, value) in rows.items()}
+        with patch("sec_client.resolve_cik", side_effect=resolve), \
+             patch("sec_client.company_facts", return_value={"facts": {"us-gaap": facts}}):
+            signals = capture_signals(strategy, "2025-02-01", "2025-06-01")
+        self.assertEqual(signals["fundamentals"]["SPY"], [])
+        self.assertEqual(signals["fundamentals"]["TEST"][0]["income"], "120")
+
     def test_full_year_replay_is_reproducible(self):
         snapshot = year_fixture()
         strategy = Strategy(("TEST",))

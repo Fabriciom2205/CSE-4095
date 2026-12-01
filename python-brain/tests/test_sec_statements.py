@@ -43,6 +43,24 @@ class StatementTests(unittest.TestCase):
         self.assertEqual([source["accession"] for source in line["sources"]], ["amended", "nine"])
         self.assertEqual(lines["net_income"]["status"], "missing_or_ambiguous")
 
+    def test_quarterly_cash_flow_can_be_derived_from_year_to_date_facts(self):
+        concept = "NetCashProvidedByUsedInOperatingActivities"
+        rows = [{"start": "2025-09-28", "end": end, "val": value, "accn": accession,
+                 "filed": filed, "form": "10-Q"}
+                for end, value, accession, filed in [
+                    ("2026-03-28", 50, "first_half", "2026-05-01"),
+                    ("2026-06-27", 70, "nine_months", "2026-07-31"),
+                ]]
+        facts = {"facts": {"us-gaap": {concept: {"units": {"USD": rows}}}}}
+        with patch.object(sec_statements, "_read_facts", return_value=[]), \
+             patch.object(sec_client, "company_facts", return_value=facts):
+            point = sec_statements.company_statement("1", "cash_flow", "2026-06-27", "quarter", "USD")
+        value = point["lines"]["operating_cash_flow"]
+        self.assertEqual(value["value"], "20")
+        self.assertEqual(value["period_start"], "2026-03-29")
+        self.assertTrue(value["derived"])
+        self.assertEqual([source["role"] for source in value["sources"]], ["year_to_date", "prior_year_to_date"])
+
     def test_raw_facts_fall_back_on_database_failure(self):
         with patch.dict(os.environ, {"SEC_DB_READ_DSN": "unused"}), \
              patch.object(filing_store, "query_facts", side_effect=filing_store.FilingStoreError("offline")), \

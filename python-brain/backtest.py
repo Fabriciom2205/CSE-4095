@@ -43,7 +43,7 @@ def capture_massive(strategy: Strategy, start: str, end: str) -> dict:
     """Get a bounded raw bar snapshot and check for share-count changes."""
     _, until = _window(start, end)
     if until >= datetime.now(ZoneInfo("America/New_York")).date():
-        raise ValueError("Capture end must be before today to exclude unfinished bars")
+        raise ValueError("End date must be before today (New York time) so all daily bars are complete.")
     series = {}
     for symbol in strategy.symbols:
         # shortcut: reject share-count changes until replay can apply corporate actions on their effective dates.
@@ -51,7 +51,7 @@ def capture_massive(strategy: Strategy, start: str, end: str) -> dict:
             raise ValueError(f"{symbol} has a split or stock dividend during the replay window")
         bars = market_data.massive_daily_bars(symbol, start, end, adjusted=False)
         if not bars["bars"]:
-            raise ValueError(f"Massive returned no daily bars for {symbol}")
+            raise ValueError(f"Massive returned no daily history for {symbol} in this window. Check the ticker and choose dates with trading sessions.")
         series[symbol] = [{"date": row["date"], "open": row["open"], "close": row["close"]}
                           for row in bars["bars"]]
     return {"source": "Massive", "adjusted": False, "start": start, "end": end,
@@ -73,9 +73,9 @@ def _series(snapshot: dict, strategy: Strategy) -> dict:
             bars[day] = (_positive_decimal(row["open"], "Open"), _positive_decimal(row["close"], "Close"))
         warmup = 1 if strategy.kind == "quality_value" else strategy.lookback_sessions
         if len(bars) < warmup + 1:
-            raise ValueError(f"{symbol} has too few bars for a replay with this lookback")
+            raise ValueError(f"{symbol} has too few bars for this replay ({len(bars)} trading sessions). This replay requires at least {warmup + 1}. Choose a longer window or reduce the lookback.")
         if series and bars.keys() != next(iter(series.values())).keys():
-            raise ValueError("Universe symbols must have the same session dates")
+            raise ValueError(f"Universe symbols must have the same session dates. {symbol} does not match {next(iter(series))}. Choose a common trading window or change the symbols.")
         series[symbol] = bars
     return series
 
@@ -169,7 +169,9 @@ def _replay(strategy: Strategy, snapshot: dict, initial_cash: Decimal) -> dict:
             if signal and quantity:
                 pending.append((symbol, signal, quantity, day))
     if strategy.kind != "moving_average" and last_rebalance is None:
-        raise ValueError("Could not rank enough symbols in this window. Try fewer selections or a better covered universe.")
+        required = "eligible annual SEC filings" if strategy.kind == "quality_value" else "labeled news"
+        raise ValueError(f"Too few symbols had {required} at the same monthly decision. "
+                         "Choose fewer selections, different symbols, or a different date range.")
     digest = sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {"source": snapshot["source"], "input_sha256": digest, "start": snapshot["start"], "end": snapshot["end"],
             "strategy": {**asdict(strategy), "symbols": list(strategy.symbols),

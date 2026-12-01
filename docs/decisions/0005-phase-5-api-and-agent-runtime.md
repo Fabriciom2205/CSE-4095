@@ -34,6 +34,12 @@ Start with a 15-second portfolio cache. Report the retrieval timestamp and age s
 
 The API needs a trusted historical equity peak when drawdown is evaluated. Until a source exists, require an operator-provided peak for that check. The current CLI rejects breached proposals, while the HTTP proposal route should return breaches as data and preserve the CLI behavior.
 
+### Research execution amendment (2026-11-30)
+
+The research agent calls typed SEC, market, and calculation tools directly, including when it compares companies or filers. The coordinator can request independent tool calls together in one model round. This replaces nested specialist calls and the wording-based revenue shortcut. The statement tool owns filing-data fallbacks, so any question or chart using it gets the same coverage and provenance.
+
+Each research turn permits up to eight model calls, reserves later calls for synthesis after four tool-enabled model calls or when ten seconds remain, and sets a 35-second execution deadline. Each lookup gets up to eight seconds and exact duplicates are skipped during the turn. A model stream that yields no usable output in seven seconds can retry without streaming within that budget. If the retry stalls, verified numeric tool results can be presented directly. Evidence from an unavailable source is reported as a gap where the remaining tools can still provide an answer. Research and private proposal generation remain separate with their respective budgets and tool scopes.
+
 ## 3. Alternatives Considered
 
 * Keep the SDK as the sole runtime. It already supports multi-turn chat and token streaming. We would own specialist delegation, session persistence, context boundaries, and tool event routing.

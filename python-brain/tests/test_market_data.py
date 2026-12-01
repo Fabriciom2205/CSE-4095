@@ -10,6 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 import agent
 import market_data
 import mcp_server
+from research_apis import capture_data_apis
 
 KEYS = {"MASSIVE_API_KEY": "massive-test-key", "FINNHUB_API_KEY": "finnhub-test-key"}
 MARKET_TOOLS = {"massive_daily_bars", "massive_previous_close", "massive_ticker_details", "finnhub_quote",
@@ -29,6 +30,17 @@ def bar(t=BAR_TIME, close=1.5):
 
 
 class MarketDataTests(unittest.TestCase):
+    def test_news_topic_searches_beyond_the_recency_cap(self):
+        headline = "Jensen Huang discusses company governance"
+        articles = [{"datetime": QUOTE_TIME + index, "headline": f"Market roundup {index}"} for index in range(21)]
+        articles.extend([{"datetime": QUOTE_TIME - 1, "headline": headline},
+                         {"datetime": QUOTE_TIME - 2, "headline": headline}])
+        with patch("market_data._get", return_value=articles):
+            latest = market_data.finnhub_company_news("NVDA", "2025-11-01", "2025-11-25")
+            matched = market_data.finnhub_company_news("NVDA", "2025-11-01", "2025-11-25", topic="Jensen Huang")
+        self.assertNotIn(headline, [row["headline"] for row in latest["articles"]])
+        self.assertEqual([row["headline"] for row in matched["articles"]], [headline])
+
     def setUp(self):
         keys = patch.dict(os.environ, KEYS)
         keys.start()
@@ -93,6 +105,17 @@ class MarketDataTests(unittest.TestCase):
             with self.assertRaises(ToolError) as caught:
                 mcp_server.finnhub_quote("AAPL")
         self.assertEqual(str(caught.exception), "Finnhub request failed: ConnectionError")
+
+    def test_price_history_retries_a_forbidden_current_session_with_yesterday(self):
+        first = response({}, 403)
+        second = response({"results": [bar()]})
+        with patch.object(market_data._session, "get", side_effect=[first, second]) as get, capture_data_apis() as apis:
+            history = market_data.massive_price_history("AAPL", "1Y")
+        self.assertEqual(apis, {"Massive"})
+        self.assertEqual(history["bars"], [{"date": "2025-11-18", "close": 1.5}])
+        self.assertEqual(get.call_args.args[0].split("/")[-1], history["end_date"])
+        self.assertNotEqual(get.call_args_list[0].args[0], get.call_args_list[1].args[0])
+        self.assertGreater(get.call_args.kwargs["params"]["limit"], 5000)
 
     def test_massive_results_are_normalized(self):
         bars = {"results": [bar(), bar(BAR_TIME + 86400000, close=1.7)]}

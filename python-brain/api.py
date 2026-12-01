@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from requests import RequestException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, model_serializer
 
@@ -25,10 +26,11 @@ import portfolio_store
 import portfolio_sectors
 import sec_client
 import voice
-from adk_runtime import AdkRuntime, Citation, ProposalEvidenceUnavailable
+from adk_runtime import MIXED_RISK_REQUEST, NEWS_REQUEST, AdkRuntime, Citation, ProposalEvidenceUnavailable
 from portfolio_view import PortfolioView
 from propose import SYMBOL, Target, UnitFraction, proposal_breaches
-from research_visuals import ResearchVisual, VisualKind, VisualTurn, requested_visual
+from research_apis import capture_data_apis
+from research_visuals import ResearchVisual, VisualKind, VisualTurn, is_stock_price_request, requested_visual
 from risk import Position, RiskLimits, concentration
 from strategy import Strategy
 
@@ -70,12 +72,14 @@ class ResearchRequest(Payload):
     question: str = Field(min_length=1, max_length=voice.MAX_QUESTION_LENGTH)
     session_id: SessionID | None = None
     visual: VisualKind | None = Field(default=None, description="Explicitly request a table, bar chart, or line chart.")
+    plan_feedback: bool = False
 
 
 class ResearchResponse(BaseModel):
     session_id: SessionID
     answer: str
     citations: list[Citation]
+    data_apis: list[str]
     visuals: list[ResearchVisual] | None = Field(default=None, description="Structured visuals for this turn, when requested and supported by data.")
 
     @model_serializer(mode="wrap")
@@ -237,6 +241,10 @@ class BacktestResponse(BaseModel):
     benchmark: BacktestBenchmark
 
 
+def _sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
 def _filings(q, ticker, form):
     cik = sec_client.resolve_cik(ticker) if ticker else ""
     if not q:
@@ -249,9 +257,8 @@ def _filings(q, ticker, form):
             continue
         number = sec_client._validate_accession(hit["adsh"])
         filer = sec_client._validate_cik(hit["cik"])
-        base = f"https://www.sec.gov/Archives/edgar/data/{int(filer)}/{number.replace('-', '')}"
         rows.append(Filing(cik=filer, accession_number=number, form=hit["form"], filing_date=hit["file_date"],
-                           url=f"{base}/{number}-index.html", snippet=hit["snippet"]))
+                           url=sec_client.filing_document_url(filer, number), snippet=hit["snippet"]))
     return Filings(filings=rows, truncated=len(hits) == 10)
 
 
@@ -278,9 +285,12 @@ def _replay(data: BacktestRequest):
     if len(raw) > 2_000_000:
         raise HTTPException(422, "Snapshot exceeds replay size limit")
     try:
-        return backtest.replay(data.strategy, json.loads(raw), data.initial_cash)
-    except (ValueError, ArithmeticError, TypeError, KeyError):
-        raise HTTPException(422, "Snapshot or strategy cannot be replayed") from None
+        snapshot = json.loads(raw)
+        return backtest.replay(data.strategy, snapshot, data.initial_cash)
+    except (json.JSONDecodeError, UnicodeError, ArithmeticError, TypeError, KeyError, AttributeError):
+        raise HTTPException(422, "The saved snapshot is malformed. Check its file or run a replay from historical data.") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 def create_app(runtime=None) -> FastAPI:
@@ -363,7 +373,12 @@ def create_app(runtime=None) -> FastAPI:
         if not audio:
             raise HTTPException(422, "Audio recording is empty")
         try:
-            transcript = await asyncio.to_thread(voice.transcribe_question, bytes(audio), mime)
+            transcript = await asyncio.wait_for(
+                asyncio.to_thread(voice.transcribe_question, bytes(audio), mime),
+                timeout=voice.TRANSCRIPTION_TIMEOUT,
+            )
+        except TimeoutError:
+            raise HTTPException(504, "Transcription timed out. Please record your question again.") from None
         except Exception:
             raise HTTPException(502, "Transcription unavailable") from None
         if not transcript or len(transcript) > voice.MAX_QUESTION_LENGTH:
@@ -390,35 +405,69 @@ def create_app(runtime=None) -> FastAPI:
         """Return JSON, or SSE when Accept is text/event-stream.
 
         Delta events contain {"text": "..."}; final contains the JSON response
-        including session_id, citations and any requested visuals; error contains {"detail": "..."}.
+        including session_id, citations, data_apis and any requested visuals; error contains {"detail": "..."}.
         """
         service = get_runtime()
         session_id = await get_session(service, service.research, data.session_id)
         message = (f"Ticker: {data.ticker}\n" if data.ticker else "") + f"Question: {data.question}"
-        kind = data.visual or requested_visual(data.question)
-        visual = VisualTurn(kind) if kind else None
+        kind = data.visual or (None if data.plan_feedback else requested_visual(data.question))
+        if data.plan_feedback:
+            message = (
+                "Review this plan as a historical simulation exercise for a beginner. Restate its rules plainly, "
+                "explain the biggest assumption or risk and why it matters, and suggest one comparison to test. "
+                "The replay supports moving average, momentum, quality/value, and momentum plus news sentiment, "
+                "with next-session open fills and an equal-weight buy-and-hold benchmark. Explain which rule fits "
+                "or where the replay cannot model the plan. Offer illustrative settings only where useful for the "
+                "simulation and identify assumptions in a few short bullets. If a material detail is missing, "
+                "ask one focused question. "
+                "Do not give personalized allocation or trading advice or claim to have run a replay.\n"
+                f"{message}"
+            )
+        visual = VisualTurn(kind, stock_price=is_stock_price_request(data.question)) if kind else None
         if visual:
             message = f"Requested visual: {visual.kind}\n{message}"
         options = {"visual": visual} if visual else {}
+        if not data.plan_feedback:
+            if MIXED_RISK_REQUEST.search(data.question):
+                options["required_tool"] = "company_risk_sources"
+            elif NEWS_REQUEST.search(data.question) and not data.visual:
+                options["required_tool"] = "market_news"
 
-        def result(value):
-            return ResearchResponse(session_id=session_id, answer=value[0], citations=value[1],
-                                    visuals=visual.visuals if visual and visual.visuals else None)
+        timeout_message = "Phil's research timed out. Try again shortly."
+
+        async def research_events(*, stream=False):
+            with capture_data_apis() as data_apis:
+                async with aclosing(service.events(service.research, session_id, message,
+                                                   stream=stream, **options)) as events:
+                    async for event, value in events:
+                        if event == "final":
+                            answer, citations = value
+                            yield event, ResearchResponse(
+                                session_id=session_id, answer=answer, citations=citations, data_apis=sorted(data_apis),
+                                visuals=visual.visuals if visual and visual.visuals else None,
+                            )
+                        else:
+                            yield event, {"text": value}
 
         if "text/event-stream" in request.headers.get("accept", ""):
             async def stream():
                 try:
-                    async with aclosing(service.events(service.research, session_id, message, stream=True, **options)) as events:
-                        async for kind, value in events:
-                            payload = result(value).model_dump(mode="json") if kind == "final" else {"text": value}
-                            yield f"event: {kind}\ndata: {json.dumps(payload)}\n\n"
+                    async with aclosing(research_events(stream=True)) as events:
+                        async for event, value in events:
+                            payload = value.model_dump(mode="json") if event == "final" else value
+                            yield _sse(event, payload)
+                except TimeoutError:
+                    yield _sse("error", {"detail": timeout_message})
                 except Exception:
-                    yield 'event: error\ndata: {"detail":"Research unavailable"}\n\n'
+                    yield _sse("error", {"detail": "Research unavailable"})
             return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
         try:
-            async for kind, value in service.events(service.research, session_id, message, **options):
-                if kind == "final":
-                    return result(value)
+            async with aclosing(research_events()) as events:
+                async for event, value in events:
+                    if event == "final":
+                        return value
+        except TimeoutError:
+            raise HTTPException(504, timeout_message) from None
         except Exception:
             raise HTTPException(502, "Research unavailable") from None
         raise HTTPException(502, "Research did not return a response")
@@ -452,7 +501,10 @@ def create_app(runtime=None) -> FastAPI:
     async def market_bars(ticker: Symbol, period: Literal["1D", "1W", "1M", "3M", "YTD", "1Y", "ALL"] = "1D"):
         try:
             return await asyncio.to_thread(market_data.massive_price_history, ticker, period)
+        except market_data.MarketDataError as error:
+            raise HTTPException(error.status, str(error)) from None
         except Exception:
+            logger.exception("market_price_history_failed")
             raise HTTPException(502, "Market price history unavailable") from None
 
     @app.get("/market/search", dependencies=auth)
@@ -495,10 +547,15 @@ def create_app(runtime=None) -> FastAPI:
             snapshot = await asyncio.to_thread(backtest.capture_massive, data.strategy,
                                                data.start.isoformat(), data.end.isoformat())
             return await asyncio.to_thread(backtest.replay, data.strategy, snapshot, data.initial_cash)
+        except market_data.MarketDataError as error:
+            raise HTTPException(error.status, str(error)) from None
+        except RequestException:
+            raise HTTPException(502, "SEC filing data could not be loaded. Try again shortly.") from None
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
         except Exception:
-            raise HTTPException(502, "Strategy replay unavailable") from None
+            logger.exception("strategy_replay_failed")
+            raise HTTPException(502, "Strategy replay unavailable. Try again shortly.") from None
 
     @app.post("/proposals", response_model=Proposals, dependencies=auth)
     async def proposals(data: ProposalRequest):

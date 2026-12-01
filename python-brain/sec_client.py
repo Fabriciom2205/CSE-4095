@@ -6,6 +6,8 @@ from datetime import date
 from urllib.parse import urlparse, quote
 import requests
 
+from research_apis import record_api_call
+
 try:
     from dotenv import load_dotenv, find_dotenv
     load_dotenv(find_dotenv())
@@ -22,6 +24,10 @@ _cik_cache_lock = Lock()
 _cik_cache = {}
 _ticker_cache = {}
 _session = requests.Session()
+
+
+class UnknownTicker(ValueError):
+    """No exact ticker match was present in the SEC ticker directory."""
 
 
 def _rate_limited_get(url: str, params: dict = None) -> requests.Response:
@@ -46,6 +52,7 @@ def _rate_limited_get(url: str, params: dict = None) -> requests.Response:
                 time.sleep(SEC_RATE_LIMIT_DELAY - elapsed)
             _last_request_time = time.monotonic()
 
+        record_api_call("SEC EDGAR")
         resp = _session.get(url, headers=headers, params=params, timeout=15, allow_redirects=False)
         if resp.status_code == 429:
             time.sleep(backoff)
@@ -146,8 +153,35 @@ def resolve_cik(ticker: str) -> str:
     ticker = ticker.strip().upper()
     tool_cik_lookup(ticker)
     if ticker not in _ticker_cache:
-        raise ValueError("No company matched. Use a ticker symbol, e.g. 'NVDA'.")
+        raise UnknownTicker("No company matched. Use a ticker symbol, e.g. 'NVDA'.")
     return _ticker_cache[ticker]
+
+
+def recent_quarter_ends(cik: str, count: int) -> list[tuple[str, str]]:
+    """Read each SEC submissions batch once for both quarterly and annual reports."""
+    periods = {}
+    for batch in _submission_batches(cik):
+        for row in _submission_rows(batch):
+            form, end = row["form"], row["report_date"]
+            if end and form in ("10-Q", "10-K"):
+                if end not in periods or form == "10-K":
+                    periods[end] = "q4" if form == "10-K" else "quarter"
+        if len(periods) >= count:
+            break
+    return sorted(periods.items())[-count:]
+
+
+def _with_filing_item(batch, item: str) -> set[str]:
+    return {accession for accession, items in zip(batch["accessionNumber"], batch.get("items", []))
+            if item in re.split(r"[,;\s]+", items or "")}
+
+
+def recent_earnings_filings(cik: str, since: str) -> list[dict]:
+    """Return at most two recent original Form 8-K earnings releases (Item 2.02)."""
+    batch = company_submissions(cik)["filings"]["recent"]
+    earnings = _with_filing_item(batch, "2.02")
+    return [row for row in _submission_rows(batch)
+            if row["form"] == "8-K" and row["filing_date"] >= since and row["accession_number"] in earnings][:2]
 
 
 def _validate_cik(cik: str) -> str:
@@ -180,9 +214,11 @@ def _submission_batches(cik, since=""):
 def _submission_rows(batch):
     columns = zip(batch["form"], batch["filingDate"], batch["accessionNumber"], batch["primaryDocument"], strict=True)
     report_dates = batch.get("reportDate")
+    items = batch.get("items")
     return sorted(
         ({"form": form, "filing_date": day, "accession_number": accession, "filename": filename,
-          "report_date": report_dates[index] or None if report_dates else None}
+          "report_date": report_dates[index] or None if report_dates else None,
+          "items": re.findall(r"[1-9]\.[0-9]{2}", items[index] or "") if items and index < len(items) else []}
          for index, (form, day, accession, filename) in enumerate(columns)),
         key=lambda filing: (filing["filing_date"], filing["accession_number"]), reverse=True,
     )
@@ -200,20 +236,30 @@ def latest_filing(cik: str, form: str = "10-K") -> dict:
     raise ValueError(f"No {form} found for CIK {cik}")
 
 
-def filing_timeline(cik: str, form: str = "", since: str = "", limit: int = 20) -> dict:
+def filing_timeline(cik: str, form: str = "", since: str = "", limit: int = 20, *,
+                    until: str = "", item: str = "") -> dict:
     """List recent and archived SEC submissions with a bounded result size."""
     cik = _validate_cik(cik)
     form = form.strip().upper()
     if form and not re.fullmatch(r"[A-Z0-9 /-]{1,32}", form):
         raise ValueError("Invalid SEC form type")
     since = date.fromisoformat(since).isoformat() if since else ""
+    until = date.fromisoformat(until).isoformat() if until else ""
+    if until and since > until:
+        raise ValueError("Filing start date must precede the end date")
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("Filing limit must be between 1 and 50")
+    if item and not re.fullmatch(r"[1-9]\.[0-9]{2}", item):
+        raise ValueError("Provide a valid SEC filing item")
     filings = []
     seen = set()
     for batch in _submission_batches(cik, since):
+        matching = _with_filing_item(batch, item) if item else None
         for row in _submission_rows(batch):
-            if (form and row["form"] != form) or row["filing_date"] < since:
+            if matching is not None and row["accession_number"] not in matching:
+                continue
+            if ((form and row["form"] != form) or row["filing_date"] < since
+                    or (until and row["filing_date"] > until)):
                 continue
             accession = _validate_accession(row["accession_number"])
             if accession in seen:
@@ -222,17 +268,11 @@ def filing_timeline(cik: str, form: str = "", since: str = "", limit: int = 20) 
                 return {"cik": cik, "filings": filings, "truncated": True}
             seen.add(accession)
             filename = row["filename"]
-            # SEC ownership forms can use a stylesheet directory for their primary XML.
-            directory, sep, leaf = filename.rpartition("/")
-            valid_directory = not sep or bool(re.fullmatch(r"xsl[A-Za-z0-9_]+", directory))
             try:
-                _validate_filename(leaf)
-                if not valid_directory:
-                    raise ValueError("Invalid SEC directory")
+                filename = _archive_filename(filename)
             except ValueError:
                 filename = ""
-            base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}"
-            row.update({"filename": filename, "url": f"{base}/{filename or accession + '-index.html'}"})
+            row.update(filename=filename, url=filing_document_url(cik, accession, filename or None))
             filings.append(row)
     return {"cik": cik, "filings": filings, "truncated": False}
 
@@ -246,14 +286,32 @@ def _validate_accession(accession_number: str) -> str:
     return accession_number
 
 
+def filing_archive_url(cik: str, accession: str) -> str:
+    """Build the SEC archive directory URL for a validated filing identity."""
+    issuer = int(_validate_cik(cik))
+    archive_accession = _validate_accession(accession).replace("-", "")
+    return f"https://www.sec.gov/Archives/edgar/data/{issuer}/{archive_accession}"
+
+
+def _archive_filename(filename: str) -> str:
+    """Allow a flat filename or the SEC stylesheet directory used for ownership filings."""
+    directory, separator, leaf = filename.rpartition("/")
+    if separator and not re.fullmatch(r"xsl[A-Za-z0-9_]+", directory):
+        raise ValueError("Invalid SEC directory")
+    _validate_filename(leaf)
+    return filename
+
+
+def filing_document_url(cik: str, accession: str, filename: str | None = None) -> str:
+    """Build a filing document URL. An omitted filename links to the filing index."""
+    folder = filing_archive_url(cik, accession)
+    document = _archive_filename(filename) if filename is not None else f"{accession}-index.html"
+    return f"{folder}/{document}"
+
+
 def tool_fetch_filing_text(cik: str, accession_number: str, filename: str) -> str:
-    """Reconstructs the SEC archive URL and downloads the raw text/HTML of the filing."""
-    clean_cik = str(int(_validate_cik(cik)))
-    clean_adsh = _validate_accession(accession_number).replace("-", "")
-    filename = _validate_filename(filename)
-    url = f"https://www.sec.gov/Archives/edgar/data/{clean_cik}/{clean_adsh}/{filename}"
-    resp = _rate_limited_get(url)
-    return resp.text
+    """Download the raw text or HTML of a filing's flat document."""
+    return _rate_limited_get(filing_document_url(cik, accession_number, _validate_filename(filename))).text
 
 
 def company_facts(cik: str, **json_options) -> dict:
