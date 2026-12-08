@@ -26,7 +26,9 @@ import portfolio_store
 import portfolio_sectors
 import sec_client
 import voice
-from adk_runtime import MIXED_RISK_REQUEST, NEWS_REQUEST, AdkRuntime, Citation, ProposalEvidenceUnavailable
+from adk_runtime import (
+    MIXED_RISK_REQUEST, NEWS_REQUEST, PROPOSAL_TIMEOUT_SECONDS, AdkRuntime, Citation, ProposalEvidenceUnavailable,
+)
 from portfolio_view import PortfolioView
 from propose import SYMBOL, Target, UnitFraction, proposal_breaches
 from research_apis import capture_data_apis
@@ -559,6 +561,13 @@ def create_app(runtime=None) -> FastAPI:
 
     @app.post("/proposals", response_model=Proposals, dependencies=auth)
     async def proposals(data: ProposalRequest):
+        try:
+            async with asyncio.timeout(PROPOSAL_TIMEOUT_SECONDS):
+                return await build_proposal(data)
+        except TimeoutError:
+            raise HTTPException(504, "Proposal generation timed out. Try again shortly.") from None
+
+    async def build_proposal(data: ProposalRequest):
         limits = RiskLimits(**data.constraints.model_dump())
         if len(set(data.tickers)) != len(data.tickers):
             raise HTTPException(422, "Proposal symbols must be distinct")
@@ -598,6 +607,8 @@ def create_app(runtime=None) -> FastAPI:
             proposal = await service.proposal(session_id, data.tickers, data.constraints.model_dump(mode="json"))
         except ProposalEvidenceUnavailable as error:
             raise HTTPException(502, str(error)) from None
+        except TimeoutError:
+            raise
         except Exception as error:
             logger.warning("proposal_generation_failed error=%s", type(error).__name__)
             raise HTTPException(502, "Phil could not produce a proposal that passed validation. Try again shortly.") from None

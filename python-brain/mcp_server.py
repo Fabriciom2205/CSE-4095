@@ -93,8 +93,11 @@ def tool_errors(func):
 def filing_excerpt(cik: str, accession_number: str, filename: str) -> str:
     html = sec_client.tool_fetch_filing_text(cik, accession_number, filename)
     soup = BeautifulSoup(html, "html.parser")
-    for elem in soup(["script", "style", "noscript"]):
+    for elem in soup(["script", "style", "noscript", "ix:header"]):
         elem.decompose()
+    for elem in soup.find_all(style=re.compile(r"display\s*:\s*none\b", re.I)):
+        if elem.parent is not None:
+            elem.decompose()
     text = "\n".join(line.strip() for line in soup.get_text("\n").splitlines() if line.strip())
     if len(text) > MAX_FILING_TEXT:
         return text[:MAX_FILING_TEXT] + "\n[Truncated; use sec_query_filing_rag for targeted excerpts.]"
@@ -236,16 +239,16 @@ def sec_query_filing_rag(
     top_k: int = 4
 ) -> UntrustedResult:
     """Search a filing section: business, risk_factors, mda, financials, or key_sections."""
-    client = google_client.create_client()
-    excerpts = filing_rag.query_filing_rag(
-        cik=cik,
-        accession_number=accession_number,
-        filename=filename,
-        question=question,
-        client=client,
-        section=section,
-        top_k=top_k,
-    )
+    with google_client.create_client() as client:
+        excerpts = filing_rag.query_filing_rag(
+            cik=cik,
+            accession_number=accession_number,
+            filename=filename,
+            question=question,
+            client=client,
+            section=section,
+            top_k=top_k,
+        )
     return untrusted_data({"cik": cik, "accession_number": accession_number, "filename": filename,
                            "section": section, "excerpts": excerpts})
 
@@ -271,7 +274,8 @@ def sec_company_research(ticker: str, question: str) -> UntrustedResult:
     filing = sec_client.latest_10k(cik)
     accession = filing["accession_number"]
     filename = filing["filename"]
-    excerpts = filing_rag.query_filing_rag(cik, accession, filename, question, client=google_client.create_client())
+    with google_client.create_client() as client:
+        excerpts = filing_rag.query_filing_rag(cik, accession, filename, question, client=client)
     if excerpts.startswith("No matching"):
         raise ValueError(excerpts)
     return untrusted_data({

@@ -1,6 +1,6 @@
 # Monroe Fund frontend
 
-React 19 + Vite frontend using Astryx. The investing page shows Alpaca account performance, buying power, positions, Finnhub quotes, and Massive price history. Search finds active US-listed stocks and ETFs by ticker or company name. Asset pages show selectable 1D, 1W, 1M, 3M, YTD, 1Y, and all-time charts with period-specific price changes and hover date/price details, holdings context, and a confirmed paper-only limit order ticket. SEC filings and the deterministic daily-bar strategy replay have their own pages. Phil’s floating chat supports typed questions and microphone transcription.
+React 19 + Vite frontend using Astryx. The investing page shows Alpaca account performance, cash, positions, Finnhub quotes, and Massive price history. Search finds active US-listed stocks and ETFs by ticker or company name. Asset pages show selectable 1D, 1W, 1M, 3M, YTD, 1Y, and all-time charts with period-specific price changes and hover date/price details, holdings context, and a confirmed paper-only limit order ticket. SEC filings and the deterministic daily-bar strategy replay have their own pages. Phil’s floating chat supports typed questions and microphone transcription.
 
 ## Run locally
 

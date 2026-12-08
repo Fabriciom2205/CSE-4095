@@ -17,6 +17,7 @@ except ImportError:
 # SEC strictly requires User-Agent in format: Sample Company Name AdminContact@<domain>.com
 DEFAULT_USER_AGENT = os.getenv("SEC_USER_AGENT", "TheMonroeFund research@themonroefund.com")
 SEC_RATE_LIMIT_DELAY = 0.11  # At least 110ms between calls to enforce <= 10 req/sec
+MAX_FILING_HTML_CHARS = 10_000_000
 
 _last_request_time = 0.0
 _request_lock = Lock()
@@ -176,12 +177,12 @@ def _with_filing_item(batch, item: str) -> set[str]:
             if item in re.split(r"[,;\s]+", items or "")}
 
 
-def recent_earnings_filings(cik: str, since: str) -> list[dict]:
-    """Return at most two recent original Form 8-K earnings releases (Item 2.02)."""
+def recent_earnings_filings(cik: str, since: str, limit: int = 2) -> list[dict]:
+    """Return recent original Form 8-K earnings releases (Item 2.02)."""
     batch = company_submissions(cik)["filings"]["recent"]
     earnings = _with_filing_item(batch, "2.02")
     return [row for row in _submission_rows(batch)
-            if row["form"] == "8-K" and row["filing_date"] >= since and row["accession_number"] in earnings][:2]
+            if row["form"] == "8-K" and row["filing_date"] >= since and row["accession_number"] in earnings][:limit]
 
 
 def _validate_cik(cik: str) -> str:
@@ -312,6 +313,11 @@ def filing_document_url(cik: str, accession: str, filename: str | None = None) -
 def tool_fetch_filing_text(cik: str, accession_number: str, filename: str) -> str:
     """Download the raw text or HTML of a filing's flat document."""
     return _rate_limited_get(filing_document_url(cik, accession_number, _validate_filename(filename))).text
+
+
+def validate_filing_html_size(html: str) -> None:
+    if len(html) > MAX_FILING_HTML_CHARS:
+        raise ValueError("SEC filing HTML exceeds the parser size limit")
 
 
 def company_facts(cik: str, **json_options) -> dict:

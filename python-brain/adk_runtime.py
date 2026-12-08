@@ -45,6 +45,7 @@ FIGURE_GUIDANCE = ("Attribute 13F holdings to the filing manager. Never infer tr
                    "accessions. A Form 4 amendment can overlap the original. ")
 PROPOSAL_MODEL_CALLS = 12
 PROPOSAL_TOOL_CALL_CUTOFF = 8
+PROPOSAL_TIMEOUT_SECONDS = 90
 RESEARCH_MODEL_CALLS = 8
 RESEARCH_TOOL_CALL_CUTOFF = 4
 RESEARCH_TOOL_SECONDS = 8
@@ -88,6 +89,13 @@ class ModelUsage:
 
 
 class BudgetedGemini(Gemini):
+    @staticmethod
+    def _finish_from_evidence(usage, message):
+        text = message
+        if usage.verified_results:
+            text += "\n\n" + "\n\n".join(usage.verified_results[:6])
+        return LlmResponse(content=types.Content(role="model", parts=[types.Part(text=text)]))
+
     async def generate_content_async(self, llm_request, stream=False):
         # Count all calls made for the turn, including ADK compaction.
         usage = _usage.get()
@@ -142,18 +150,19 @@ class BudgetedGemini(Gemini):
                     if usage is None or not usage.verified_results:
                         raise
                     logger.info("research_model_returning_verified_results")
-                    yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text=
-                        "I retrieved these verified results before the answer service stalled.\n\n"
-                        + "\n\n".join(usage.verified_results[:6])
-                    )]))
+                    yield self._finish_from_evidence(usage, "I retrieved these verified results before the answer service stalled.")
                     return
             else:
-                if first is not None:
-                    self._record_tokens(usage, first)
-                    yield first
-                    async for response in responses:
-                        self._record_tokens(usage, response)
-                        yield response
+                response = first
+                while response is not None:
+                    self._record_tokens(usage, response)
+                    if usage is not None and usage.synthesizing and response.content and any(
+                        part.function_call for part in response.content.parts or []
+                    ):
+                        yield self._finish_from_evidence(usage, "I reached the lookup limit for this answer.")
+                        return
+                    yield response
+                    response = await anext(responses, None)
                 return
 
         # Retry only if the stalled model request yielded nothing, before any tool can run.
@@ -341,12 +350,15 @@ async def sec_latest_filings(symbol: str, forms: list[str], question: str = "",
 
 async def sec_figure_disclosures(figure: str, kind: str) -> dict:
     """Get SEC evidence for reported Form 4 transactions or 13F holdings changes by figure or exact CIK."""
+    evidence = _evidence.get()
+    if evidence is not None:
+        evidence.append(None)
     try:
         result = await asyncio.to_thread(mcp_server.sec_figure_disclosures, figure, kind, 8)
     except (ValueError, ToolError, RequestException):
         return {"error": "No matching Form 4 or 13F evidence could be retrieved"}
     data = result["data"]
-    if (evidence := _evidence.get()) is not None:
+    if evidence is not None:
         sources = data.get("sources", [row["source"] for row in data.get("transactions", [])])
         evidence.extend(Citation(source=f"SEC {row['form']}", filer=data["filer"],
                                  accession=row["accession_number"], as_of=row["filing_date"], url=row["url"])
@@ -399,9 +411,12 @@ async def sec_relations(symbol: str, predicate: str, as_of: str = "") -> dict:
 
 async def market_quote(symbol: str) -> dict:
     """Get an uncached Finnhub quote and its observation timestamp."""
+    evidence = _evidence.get()
+    if evidence is not None:
+        evidence.append(None)
     row = await asyncio.to_thread(market_data.finnhub_quote, symbol)
     citation = Citation(source="Finnhub", symbol=row["symbol"], as_of=row["as_of"])
-    if (evidence := _evidence.get()) is not None:
+    if evidence is not None:
         evidence.append(citation)
     return {"citation": citation.model_dump(), "price": row["price"]}
 
@@ -482,6 +497,49 @@ async def sec_statement_data(
     return await _statement_result("table", symbol, statement, line_items, period, periods, period_ends,
                                    fiscal_years, currency)
 
+
+async def sec_reported_free_cash_flow(symbol: str, periods: int = 3) -> dict:
+    """Read issuer-reported free cash flow for the latest one to eight fiscal quarters from SEC earnings releases."""
+    evidence = _evidence.get()
+    if evidence is not None:
+        evidence.append(None)
+    if not 1 <= periods <= 8:
+        return {"error": "Provide one to eight fiscal quarters."}
+
+    def recent_filings():
+        cik = sec_client.resolve_cik(symbol)
+        since = (date.today() - timedelta(days=120 * periods)).isoformat()
+        return cik, sec_client.recent_earnings_filings(cik, since, limit=periods)
+
+    async def read(filing):
+        try:
+            return await asyncio.to_thread(sec_earnings.reported_free_cash_flow, cik, filing)
+        except (ValueError, RequestException):
+            return None
+
+    cik, filings = await asyncio.to_thread(recent_filings)
+    releases = await asyncio.gather(*(read(filing) for filing in filings))
+    quarters = {}
+    for filing, release in zip(filings, releases, strict=True):
+        if release is None:
+            continue
+        end, value, url = release
+        if end in quarters:
+            continue
+        citation = Citation(source="SEC 8-K earnings release", symbol=symbol.upper(), url=url,
+                            accession=filing["accession_number"], as_of=filing["filing_date"])
+        quarters[end] = {"period_end": end.isoformat(), "value_usd": format(value, "f"),
+                         "display_amount": _usd_amount(value), "citation": citation.model_dump()}
+        if evidence is not None:
+            evidence.append(citation)
+    if not quarters:
+        return {"error": "No issuer-reported quarterly free cash flow could be verified in the recent SEC earnings releases."}
+    return mcp_server.untrusted_data({
+        "symbol": symbol.upper(), "requested_periods": periods,
+        "quarters": [quarters[end] for end in sorted(quarters, reverse=True)],
+    })
+
+
 async def sec_statement_visual(
     symbol: str, statement: str, line_items: list[str], period: StatementPeriod = "annual",
     periods: int = 3, period_ends: list[str] | None = None, fiscal_years: list[int] | None = None,
@@ -494,6 +552,8 @@ async def sec_statement_visual(
     Use an empty line_items list for all supported lines. Use annual, quarter (including derived Q4),
     or q4. Select the latest periods by count, explicit ISO fiscal end dates, or named fiscal years.
     """
+    if (evidence := _evidence.get()) is not None:
+        evidence.append(None)
     turn = _visual_turn.get()
     if turn is None:
         return {"error": "This turn did not request a visual"}
@@ -508,6 +568,9 @@ async def market_price_chart(symbol: str, start_date: str, end_date: str) -> dic
 
     For an event-based request, verify dates with public evidence before calling this tool.
     """
+    evidence = _evidence.get()
+    if evidence is not None:
+        evidence.append(None)
     turn = _visual_turn.get()
     if turn is None:
         return {"error": "This turn did not request a visual"}
@@ -520,12 +583,21 @@ async def market_price_chart(symbol: str, start_date: str, end_date: str) -> dic
         return {"error": "Price chart unavailable. Check the date range and Massive historical price access."}
     if visual not in turn.visuals:
         turn.visuals.append(visual)
-    if (evidence := _evidence.get()) is not None:
+    if evidence is not None:
         evidence.append(Citation(source="Massive daily closes", symbol=visual.symbol, as_of=visual.rows[-1].period_end.isoformat()))
     return {"symbol": visual.symbol, "source": "Massive", "start_date": visual.rows[0].period_end.isoformat(),
             "end_date": visual.rows[-1].period_end.isoformat(), "trading_days": len(visual.rows),
             "daily_closes": [{"date": row.period_end.isoformat(), "close": str(row.cells["close"].value)}
                              for row in visual.rows]}
+
+
+def _usd_amount(value: Decimal) -> str:
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    for scale, unit in ((10**9, "billion"), (10**6, "million")):
+        if value >= scale:
+            return f"{sign}${value / scale:.3f}".rstrip("0").rstrip(".") + f" {unit}"
+    return f"{sign}${value:,}"
 
 
 def _verified_result(tool_name: str, result: dict) -> str | None:
@@ -544,10 +616,16 @@ def _verified_result(tool_name: str, result: dict) -> str | None:
     if tool_name == "market_quote" and "price" in result:
         citation = result["citation"]
         return f"**{citation['symbol']}** — {result['price']} as of {citation['as_of']} ({citation['source']})."
+    if tool_name == "sec_reported_free_cash_flow" and (data := result.get("data")):
+        lines = [f"- {row['period_end']} — {row['display_amount']}" for row in data["quarters"]]
+        if len(lines) < data["requested_periods"]:
+            lines.append(f"\nVerified {len(lines)} of {data['requested_periods']} requested quarters.")
+        return f"**{data['symbol']} reported free cash flow**\n\n" + "\n".join(lines)
     if tool_name in ("sec_statement_data", "sec_statement_visual") and isinstance(data := result.get("data"), dict):
         lines = []
         for row in data.get("rows", []):
-            amounts = [f"{key.replace('_', ' ')} {cell['value']}"
+            amounts = [f"{key.replace('_', ' ')} "
+                       + (_usd_amount(Decimal(cell["value"])) if data["unit"] == "USD" else cell["value"])
                        for key, cell in row["cells"].items() if cell.get("value") is not None]
             if amounts:
                 lines.append(f"- {row['period_end']} — {', '.join(amounts)}")
@@ -623,6 +701,8 @@ class AdkRuntime:
         coordinator = Agent(
             name="research", **model_options,
             instruction=UNTRUSTED + FIGURE_GUIDANCE + "Choose the smallest set of tools that answers the question. "
+            "Use conversation history to resolve references and carry forward relevant details into follow-up answers. "
+            "Follow the current question when the user changes the subject, company, metric, or time range. "
             "If a question is conceptual or already supplies its inputs, skip external lookups. "
             "Request independent lookups together in one tool-call round. Use sec_relations for reported auditors, "
             "segments and geographies. Keep dimensions, dates and units together, and avoid summing overlapping data. "
@@ -664,7 +744,10 @@ class AdkRuntime:
             "resolving references such as 'plot it' from conversation history. Explain missing data. "
             "Let the tool supply the visual and keep the accompanying answer concise. "
             "For reported figures supported by sec_statement_data, fetch all periods in one call using its listed "
-            "line names. For issuer-reported metrics outside those lines, start with sec_latest_filings, "
+            "line names. For the latest quarters of free cash flow, use sec_reported_free_cash_flow first with "
+            "the full period count. Use its display amounts and cite the corresponding exhibits. If it returns "
+            "fewer quarters than requested, explain the gap. Never substitute operating cash flow. "
+            "For other issuer-reported metrics outside the statement lines, start with sec_latest_filings, "
             "forms=['8-K'], include_earnings_exhibits=true, and specify the number of releases you need. "
             "Use annual filing narrative for qualitative evidence, and use it for numerical metrics only if needed. "
             "Use the issuer's definitions when quoting non-GAAP measures. Verify earnings exhibits before treating "
@@ -679,10 +762,12 @@ class AdkRuntime:
             "percentage points for their variance. Distinguish periodic and annualized volatility. "
             "If the evidence does not answer the question, say so. "
             "Format with Markdown. Use \\( ... \\) for inline math and put display equations between "
-            "separate lines containing $$ only. Use plain dollar amounts for currency.",
+            "separate lines containing $$ only. For dollar amounts, default to billions at or above one billion "
+            "and millions at or above one million, unless the user requests different units. Use consistent units "
+            "when comparing periods.",
             tools=[*(ResearchTool(tool) for tool in (
                 market_quote, market_news, company_risk_sources, sec_evidence, sec_latest_filings, sec_figure_disclosures,
-                sec_query_filing_history, sec_statement_data, sec_relations, finance_calculate,
+                sec_query_filing_history, sec_statement_data, sec_reported_free_cash_flow, sec_relations, finance_calculate,
             )), ResearchVisualTools(disable_invocation_cache=True)],
         )
         proposals = Agent(
@@ -713,7 +798,7 @@ class AdkRuntime:
         research = runner is self.research
         lock = self.locks[int(session_id, 16) % len(self.locks)]
         deadline = monotonic() + RESEARCH_TIMEOUT_SECONDS if research else None
-        async with asyncio.timeout(RESEARCH_TIMEOUT_SECONDS if research else None), lock:
+        async with asyncio.timeout(RESEARCH_TIMEOUT_SECONDS if research else PROPOSAL_TIMEOUT_SECONDS), lock:
             sources = [None] if required_tool else []
             token = _evidence.set(sources)
             usage = (ModelUsage(RESEARCH_MODEL_CALLS, RESEARCH_TOOL_CALL_CUTOFF, deadline=deadline,
@@ -750,7 +835,7 @@ class AdkRuntime:
                                                             session_id=session_id, config=SESSION_METADATA)
                     if sources:
                         citations = list({c.model_dump_json(): c for c in sources if c is not None}.values())[:20]
-                        await self.sessions.append_event(state, Event(author="system", actions=EventActions(
+                        await self.sessions.append_event(state, Event(author=runner.agent.name, actions=EventActions(
                             state_delta={"citations": [c.model_dump() for c in citations]})))
                     else:
                         citations = [Citation.model_validate(c) for c in state.state.get("citations", [])]

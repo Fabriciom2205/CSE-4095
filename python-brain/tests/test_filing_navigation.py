@@ -1,10 +1,12 @@
 """Offline checks for archived submissions, linked sections, and risk-factor diffs."""
 
+from datetime import date
 import unittest
 from unittest.mock import Mock, patch
 
 import filing_sections
 import sec_client
+import sec_earnings
 
 CIK = "0000320193"
 CURRENT = "0000320193-25-000079"
@@ -27,6 +29,19 @@ def html(risk):
 
 
 class FilingNavigationTests(unittest.TestCase):
+    def test_oversized_filing_documents_are_rejected_before_parsing(self):
+        with patch.object(sec_client, "MAX_FILING_HTML_CHARS", 5), \
+             patch.object(sec_client, "tool_fetch_filing_text", return_value="<html>"), \
+             patch.object(filing_sections, "BeautifulSoup") as section_parser, \
+             patch.object(sec_earnings, "BeautifulSoup") as earnings_parser:
+            for parse in (lambda: filing_sections._section_blocks("<html>", "item 1a"),
+                          lambda: sec_earnings._release_row("<html>", date(2025, 1, 1), date(2025, 4, 1)),
+                          lambda: sec_earnings.earnings_release(CIK, CURRENT)):
+                with self.assertRaisesRegex(ValueError, "parser size limit"):
+                    parse()
+            section_parser.assert_not_called()
+            earnings_parser.assert_not_called()
+
     def test_timeline_filters_archives_and_links_ownership_xml(self):
         recent = batch(("4", "2025-11-04", CURRENT, "xslF345X05/form4.xml", "2025-11-03"))
         archive = batch(("DEF 14A", "2024-10-31", PREVIOUS, "proxy.htm", ""))

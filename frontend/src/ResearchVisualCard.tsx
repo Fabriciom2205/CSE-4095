@@ -3,6 +3,7 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {PriceChart} from './PriceChart';
+import {safeHttpUrl} from './safeHttpUrl';
 import type {ResearchVisual} from './researchStream';
 
 function StatementTable({visual}: {visual: ResearchVisual}) {
@@ -81,12 +82,13 @@ export function ResearchVisualCard({visual}: {visual: ResearchVisual}) {
     {visual.kind !== 'table' && <StatementChart visual={visual}/>}
     <StatementTable visual={visual}/>
     <VStack gap={1}>
-      {visual.rows.flatMap(row => visual.columns.flatMap(column => (row.cells[column.key]?.sources ?? []).map(source => (
-        <a key={`${row.period_end}-${column.key}-${source.accession}-${source.role}`}
-          href={source.url} target="_blank" rel="noreferrer">
-          {source.accession} · filed {source.filed_at} ({source.role})
-        </a>
-      ))))}
+      {visual.rows.flatMap(row => visual.columns.flatMap(column => (row.cells[column.key]?.sources ?? []).map(source => {
+        const key = `${row.period_end}-${column.key}-${source.accession}-${source.role}`;
+        const label = `${source.accession} · filed ${source.filed_at} (${source.role})`;
+        const url = safeHttpUrl(source.url);
+        return url ? <a key={key} href={url} target="_blank" rel="noreferrer">{label}</a>
+          : <Text key={key}>{label}</Text>;
+      })))}
     </VStack>
   </VStack></Card>;
 }

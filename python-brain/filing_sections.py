@@ -17,6 +17,7 @@ _BLOCKS = {"div", "p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"}
 
 
 def _section_blocks(html, selector):
+    sec_client.validate_filing_html_size(html)
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup.select("script, style, noscript, header, footer, [hidden], ix\\:header"):
         tag.decompose()

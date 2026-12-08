@@ -3,6 +3,8 @@
 import os
 from google import genai
 
+HTTP_TIMEOUT_MS = 30_000
+
 
 def create_client():
     project = os.getenv("GOOGLE_CLOUD_PROJECT")
@@ -12,5 +14,5 @@ def create_client():
         enterprise=True,
         project=project,
         location=os.getenv("GOOGLE_CLOUD_LOCATION", "global"),
-        http_options={"api_version": "v1"},
+        http_options={"api_version": "v1", "timeout": HTTP_TIMEOUT_MS},
     )

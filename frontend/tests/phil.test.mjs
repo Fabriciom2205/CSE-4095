@@ -9,6 +9,15 @@ import rehypeKatex from 'rehype-katex';
 import {normalizePhilMarkdown} from '../src/philMarkdown.ts';
 import {apiErrorMessage} from '../src/apiError.ts';
 import {streamResearch} from '../src/researchStream.ts';
+import {safeHttpUrl} from '../src/safeHttpUrl.ts';
+
+test('direct research links require an absolute HTTP or HTTPS URL', () => {
+  assert.equal(safeHttpUrl(' HTTPS://www.sec.gov/Archives/ '), 'https://www.sec.gov/Archives/');
+  assert.equal(safeHttpUrl('http://example.com'), 'http://example.com/');
+  for (const url of [undefined, '/filing', '//www.sec.gov/filing', 'https://', 'javascript:', 'mailto:sec@example.com', 'data:,text']) {
+    assert.equal(safeHttpUrl(url), undefined);
+  }
+});
 
 test('Phil renders Markdown and equations while preserving currency and code', () => {
   const input = [

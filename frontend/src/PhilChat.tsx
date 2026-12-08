@@ -1,12 +1,33 @@
-import {lazy, Suspense} from 'react';
+import {lazy, Suspense, useEffect, useState} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
 import {ResearchVisualCard} from './ResearchVisualCard';
+import {safeHttpUrl} from './safeHttpUrl';
 import type {ChatMessage, usePhil} from './usePhil';
 
 const RichAnswer = lazy(() => import('./RichAnswer'));
+
+const researchStatuses = [
+  'Phil is researching…',
+  'Phil is looking for relevant SEC figures…',
+  'Phil is reviewing the available sources…',
+  'Phil is working through your question…',
+];
+
+function ResearchStatus() {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setIndex(current => (current + 1) % researchStatuses.length);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return <Text type="supporting" color="secondary">{researchStatuses[index]}</Text>;
+}
 
 export function PhilMessage({message}: {message: ChatMessage}) {
   const visuals = message.visuals ?? [];
@@ -24,8 +45,9 @@ export function PhilMessage({message}: {message: ChatMessage}) {
     ))}
     {message.citations?.map((citation, index) => {
       const label = [citation.headline, citation.source, citation.as_of, citation.accession].filter(Boolean).join(' · ');
+      const url = safeHttpUrl(citation.url);
       return <p key={`${citation.url}-${index}`} className="chat-citation">
-        {citation.url ? <a href={citation.url} target="_blank" rel="noreferrer">{label}</a> : label}
+        {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}
       </p>;
     })}
     {message.dataApis && <p className="chat-citation">
@@ -58,6 +80,9 @@ export function PhilChat({phil, connected, busy}: {
           <Text type="supporting" color="secondary">Monroe research agent</Text>
         </VStack>
         <i className={connected ? 'phil-online' : 'phil-offline'} aria-label={connected ? 'Connected' : 'Not connected'}/>
+        {!phil.chatMinimized && <Button label="New chat" variant="ghost" onClick={phil.reset}
+          isDisabled={phil.askingPhil || phil.recording || phil.transcribing
+            || !(phil.messages.length || phil.question || phil.chatError)}/>}
         <Button label={phil.chatMinimized ? 'Restore' : 'Minimize'} variant="ghost" onClick={phil.toggleMinimized}/>
         <Button label="Close" variant="ghost" onClick={phil.close}/>
       </header>
@@ -66,7 +91,7 @@ export function PhilChat({phil, connected, busy}: {
           <article className="phil-bubble phil-reply">Hi, I’m Phil. Ask me about a company, its filings, or what’s moving the market.</article>
         )}
         {phil.messages.map(message => <PhilMessage key={message.id} message={message}/>)}
-        {phil.askingPhil && <Text type="supporting" color="secondary">Phil is researching…</Text>}
+        {phil.askingPhil && !phil.chatMinimized && <ResearchStatus/>}
         {phil.chatError && <p className="chat-error" role="alert">{phil.chatError}</p>}
       </section>
       <form className="phil-composer" onSubmit={event => {

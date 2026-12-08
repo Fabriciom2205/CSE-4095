@@ -110,6 +110,8 @@ class FigureAgentTests(unittest.IsolatedAsyncioTestCase):
         finally:
             adk_runtime._evidence.reset(token)
         self.assertEqual(result["source"], "SEC EDGAR")
-        self.assertEqual(sources[0].accession, row["accession_number"])
-        self.assertEqual(sources[0].filer, data["filer"])
-        self.assertIsNone(sources[0].symbol)
+        reset, citation = sources
+        self.assertIsNone(reset)
+        self.assertEqual(citation.accession, row["accession_number"])
+        self.assertEqual(citation.filer, data["filer"])
+        self.assertIsNone(citation.symbol)

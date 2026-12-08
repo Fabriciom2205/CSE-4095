@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {request} from './apiClient';
+import researchCue from './phil-research-cue.wav';
 import {requestTranscript} from './philVoice';
 import {streamResearch, type Citation, type ResearchVisual} from './researchStream';
 
@@ -19,7 +20,7 @@ type Options = {token: string; connected: boolean; busy: boolean; setBusy: (valu
 export function usePhilConversation({token, connected, busy, setBusy}: Options, planFeedback = false) {
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [sessionId, setSessionId] = useState<string>();
+  const sessionId = useRef<string | undefined>(undefined);
   const [chatError, setChatError] = useState('');
   const [askingPhil, setAskingPhil] = useState(false);
   const sending = useRef(false);
@@ -40,26 +41,40 @@ export function usePhilConversation({token, connected, busy, setBusy}: Options, 
     const update = (fields: Partial<ChatMessage>) => {
       setMessages(previous => previous.map(message => message.id === id ? {...message, ...fields} : message));
     };
+    let cue: HTMLAudioElement | undefined;
     try {
+      if (!planFeedback) {
+        cue = new Audio(researchCue);
+        void cue.play().catch(() => {});
+      }
       let answer = '';
-      const result = await streamResearch(token, prompt, sessionId, delta => {
+      const result = await streamResearch(token, prompt, sessionId.current, delta => {
         answer += delta;
         update({text: answer});
       }, planFeedback);
-      setSessionId(result.session_id);
+      sessionId.current = result.session_id;
       update({text: result.answer, citations: result.citations, visuals: result.visuals, dataApis: result.data_apis});
     } catch (cause) {
       setMessages(previous => previous.filter(message => message.id !== id && message.id !== promptId));
       setQuestion(prompt);
       setChatError(cause instanceof Error ? cause.message : 'Phil could not complete that request');
     } finally {
+      cue?.pause();
       sending.current = false;
       setAskingPhil(false);
       setBusy(false);
     }
   }
 
-  return {question, setQuestion, messages, askingPhil, chatError, setChatError, send};
+  function reset() {
+    if (sending.current) return;
+    sessionId.current = undefined;
+    setMessages([]);
+    setQuestion('');
+    setChatError('');
+  }
+
+  return {question, setQuestion, messages, askingPhil, chatError, setChatError, send, reset};
 }
 
 export function usePhil(options: Options) {
@@ -169,6 +184,11 @@ export function usePhil(options: Options) {
     ...conversation, chatOpen, chatMinimized, teaser, recording, transcribing, voiceStatus,
     send: async (prompt: string) => {
       if (!recording && !transcribing) await conversation.send(prompt);
+    },
+    reset: () => {
+      if (openingMic.current || recorderRef.current || recording || transcribing || conversation.askingPhil) return;
+      conversation.reset();
+      setVoiceStatus('');
     },
     open, close, toggleRecording,
     toggleMinimized: () => setChatMinimized(value => !value),

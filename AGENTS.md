@@ -82,7 +82,7 @@ Use this checklist for handoffs between agents. Keep it up to date.
 * [x] Implement read-only Phase 4 proposals under the [ADR 0004 amendment](docs/decisions/0004-portfolio-and-deterministic-strategy.md#phase-4-amendment-2026-11-23)
 * [x] Add separate proposal and explicitly enabled local paper execution modes (see [worklog](docs/notes/2026-11-23-paper-execution-mode.md))
 * [x] Add durable paper order intents, database peak and daily caps, and fill reconciliation (see [Phase 6 handoff](docs/notes/2026-11-23-paper-order-audit.md))
-* [ ] Provision the shared execution database and run the paper submission and duplicate-key smoke test during regular market hours
+* [ ] Apply and verify executor grants on `monroe_fund`, configure the paper account's risk limits and equity baseline, then run the paper submission and duplicate-key smoke test during regular market hours (see [migration handoff](docs/notes/2026-12-02-paper-migrations-applied.md))
 * [x] Add trusted equity history to HTTP proposal drawdown checks through a scoped reader role
 * [x] Define equity snapshot retention and enforce sector caps using EDGAR SIC classifications
 * [ ] Configure the intended proposal equity reader and schedule the snapshot retention operation
@@ -148,6 +148,15 @@ Use this checklist for handoffs between agents. Keep it up to date.
 * [x] Add the shared Ponytail skill for Codex, Antigravity, and OpenCode (see [handoff](docs/notes/2026-12-01-ponytail-skill.md))
 * [x] Ground Phil’s risk follow-ups in current news and open Strategies with plain-language feedback (see [handoff](docs/notes/2026-12-01-phil-news-and-strategy-feedback.md))
 * [x] Package the current workspace changes on `possible-final-version` (see [handoff](docs/notes/2026-12-01-possible-final-version.md))
+* [x] Bound proposal requests and harden research citations, SEC parsers, and frontend links (see [handoff](docs/notes/2026-12-01-research-hardening.md))
+* [x] Read issuer-reported quarterly free cash flow from SEC earnings releases and guard late research tool calls (see [handoff](docs/notes/2026-12-02-phil-free-cash-flow.md))
+* [x] Verify the current research and proposal agent boundaries against the runtime (see [handoff](docs/notes/2026-12-02-agent-topology.md))
+* [x] Preserve Phil follow-up context and offer a New chat control (see [handoff](docs/notes/2026-12-02-phil-conversation-reset.md))
+* [x] Remove the Buying Power card from Investing (see [handoff](docs/notes/2026-12-02-remove-buying-power.md))
+* [x] Add a research cue, rotating status, and opening motion to Phil chat (see [handoff](docs/notes/2026-12-02-phil-research-feedback.md))
+* [x] Explain pgvector’s role in Phil’s filing search (see [handoff](docs/notes/2026-12-02-pgvector-overview.md))
+* [x] Explain XBRL’s role in structured SEC research (see [handoff](docs/notes/2026-12-02-xbrl-overview.md))
+* [x] Verify the pending Phil and SEC research changes for release on `main` (see [handoff](docs/notes/2026-12-08-main-release.md))
 
 ---
 
@@ -157,6 +166,20 @@ Keep a reverse-chronological list of session notes here. Whenever you create a n
 
 | Date | Topic / Session | Note Link | Contributors / Agent |
 | :--- | :--- | :--- | :--- |
+| 2026-12-08 | Main branch release | [docs/notes/2026-12-08-main-release.md](docs/notes/2026-12-08-main-release.md) | Codex |
+| 2026-12-02 | XBRL overview | [docs/notes/2026-12-02-xbrl-overview.md](docs/notes/2026-12-02-xbrl-overview.md) | Codex |
+| 2026-12-02 | pgvector overview | [docs/notes/2026-12-02-pgvector-overview.md](docs/notes/2026-12-02-pgvector-overview.md) | Codex |
+| 2026-12-02 | Phil research feedback and chat motion | [docs/notes/2026-12-02-phil-research-feedback.md](docs/notes/2026-12-02-phil-research-feedback.md) | Codex |
+| 2026-12-02 | Buying Power removed from Investing | [docs/notes/2026-12-02-remove-buying-power.md](docs/notes/2026-12-02-remove-buying-power.md) | Codex |
+| 2026-12-02 | Paper execution migrations committed | [docs/notes/2026-12-02-paper-migrations-applied.md](docs/notes/2026-12-02-paper-migrations-applied.md) | Codex |
+| 2026-12-02 | Paper execution migration files in Cloud Shell | [docs/notes/2026-12-02-paper-migration-paths.md](docs/notes/2026-12-02-paper-migration-paths.md) | Codex |
+| 2026-12-02 | Paper execution schema connection check | [docs/notes/2026-12-02-paper-execution-schema.md](docs/notes/2026-12-02-paper-execution-schema.md) | Codex |
+| 2026-12-02 | Paper execution database permissions | [docs/notes/2026-12-02-paper-executor-permissions.md](docs/notes/2026-12-02-paper-executor-permissions.md) | Codex |
+| 2026-12-02 | Local audited paper execution configuration | [docs/notes/2026-12-02-paper-execution-dsn.md](docs/notes/2026-12-02-paper-execution-dsn.md) | Codex |
+| 2026-12-02 | Phil conversation continuity and reset | [docs/notes/2026-12-02-phil-conversation-reset.md](docs/notes/2026-12-02-phil-conversation-reset.md) | Codex |
+| 2026-12-02 | Current research and proposal agent topology | [docs/notes/2026-12-02-agent-topology.md](docs/notes/2026-12-02-agent-topology.md) | Codex |
+| 2026-12-02 | Phil quarterly free cash flow and research tool cutoff | [docs/notes/2026-12-02-phil-free-cash-flow.md](docs/notes/2026-12-02-phil-free-cash-flow.md) | Codex |
+| 2026-12-01 | Proposal and research hardening | [docs/notes/2026-12-01-research-hardening.md](docs/notes/2026-12-01-research-hardening.md) | Codex |
 | 2026-12-01 | Possible final version branch | [docs/notes/2026-12-01-possible-final-version.md](docs/notes/2026-12-01-possible-final-version.md) | Codex |
 | 2026-12-01 | Phil news and strategy feedback | [docs/notes/2026-12-01-phil-news-and-strategy-feedback.md](docs/notes/2026-12-01-phil-news-and-strategy-feedback.md) | Codex |
 | 2026-12-01 | Shared Ponytail skill | [docs/notes/2026-12-01-ponytail-skill.md](docs/notes/2026-12-01-ponytail-skill.md) | Codex |

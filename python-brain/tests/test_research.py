@@ -227,12 +227,15 @@ class ResearchTests(unittest.TestCase):
             fetch.assert_not_called()
 
     def test_bounded_filing_tool_and_resource(self):
-        html = "<style>secretstyle</style><p>" + "a" * 40000 + "</p>"
+        html = ("<style>secretstyle</style><ix:header>hidden XBRL</ix:header>"
+                "<div style='DISPLAY : none'><span style='display:none'>hidden text</span></div><p>"
+                + "a" * 40000 + "</p>")
         with patch.object(sec_client, "tool_fetch_filing_text", return_value=html):
             for result in (mcp_server.sec_fetch_filing_text("1", "2", "x"), json.loads(mcp_server.get_sec_filing_resource("1", "2", "x"))):
                 result = result["data"]["excerpt"]
                 self.assertTrue(result.endswith("[Truncated; use sec_query_filing_rag for targeted excerpts.]"))
                 self.assertNotIn("secretstyle", result)
+                self.assertNotIn("hidden", result)
                 self.assertLess(len(result), 30100)
 
     def test_mcp_error_includes_http_status(self):
@@ -254,8 +257,9 @@ class ResearchTests(unittest.TestCase):
             with patch.dict(sec_client._ticker_cache, {"TEST": "0000000001"}), \
                  patch.object(sec_client, "tool_cik_lookup", return_value="0000000001"), \
                  patch.object(filing_rag, "query_filing_rag", return_value="relevant excerpt"), \
-                 patch.object(mcp_server.google_client, "create_client"):
+                 patch.object(mcp_server.google_client, "create_client") as create_client:
                 result = mcp_server.sec_company_research("test", "what risks?")
+                create_client.return_value.__exit__.assert_called_once_with(None, None, None)
         self.assertEqual(result["data"]["filing_date"], "2026-02-01")
         self.assertEqual(result["data"]["excerpts"], "relevant excerpt")
         self.assertEqual(result["data"]["url"], "https://www.sec.gov/Archives/edgar/data/1/000000000126123456/new.htm")

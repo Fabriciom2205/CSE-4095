@@ -120,6 +120,16 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["breaches"][0]["subject"], "manufacturing")
         sectors.assert_called_once_with({"NVDA", "AAPL"})
 
+    def test_proposal_deadline_includes_session_lookup(self):
+        async def stalled_session(*args):
+            await asyncio.Event().wait()
+
+        with patch.object(self.runtime, "session", stalled_session), patch("api.PROPOSAL_TIMEOUT_SECONDS", 0.01):
+            response = self.client.post("/proposals", headers=TOKEN,
+                                        json={"tickers": ["NVDA"], "constraints": {}})
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("timed out", response.json()["detail"])
+
     def test_missing_token_fails_closed_before_any_portfolio_read(self):
         with patch("alpaca_client.get_account") as read:
             self.assertEqual(self.client.get("/portfolio").status_code, 401)
@@ -337,7 +347,14 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any("model_calls=2 input_tokens=100" in line for line in logs.output))
             quote.assert_called_once_with("NVDA")
             restored = [event async for event in runtime.events(runtime.research, session_id, "Repeat that")]
+            fresh_id = await runtime.session(runtime.research, None)
+            fresh = [event async for event in runtime.events(runtime.research, fresh_id, "Repeat that")]
         self.assertEqual(restored[-1][1][1], events[-1][1][1])
+        self.assertNotEqual(fresh_id, session_id)
+        self.assertEqual(fresh[-1][1][1], [])
+        for request, expected in zip(calls[-2:], (True, False), strict=True):
+            history = " ".join(part.text or "" for content in request.contents for part in content.parts)
+            self.assertEqual("Quote NVDA" in history, expected)
 
     async def test_research_reserves_a_model_round_to_answer_without_more_tools(self):
         modes = []
@@ -504,17 +521,20 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Gross margin", response["data"][0]["excerpts"][0])
         self.assertEqual([row["url"] for row in ordinary["data"]], ["index", url])
 
-    async def test_research_times_out_when_model_stalls(self):
+    async def test_runtime_times_out_when_model_stalls(self):
         async def model(self, request, stream=False):
             await asyncio.Event().wait()
             yield LlmResponse()
 
         runtime = AdkRuntime("sqlite+aiosqlite:///:memory:", "test", "global")
         self.addAsyncCleanup(runtime.sessions.db_engine.dispose)
-        session_id = await runtime.session(runtime.research, None)
-        with patch.object(Gemini, "generate_content_async", model), patch("adk_runtime.RESEARCH_TIMEOUT_SECONDS", 0.1):
-            with self.assertRaises(TimeoutError):
-                _ = [item async for item in runtime.events(runtime.research, session_id, "Explain an ETF")]
+        with patch.object(Gemini, "generate_content_async", model), \
+             patch("adk_runtime.RESEARCH_TIMEOUT_SECONDS", 0.1), patch("adk_runtime.PROPOSAL_TIMEOUT_SECONDS", 0.1):
+            for runner in (runtime.research, runtime.proposals):
+                with self.subTest(app=runner.app_name):
+                    session_id = await runtime.session(runner, None)
+                    with self.assertRaises(TimeoutError):
+                        _ = [item async for item in runtime.events(runner, session_id, "Explain an ETF")]
 
     async def test_missing_history_does_not_reuse_prior_turn_citations(self):
         calls = []
@@ -537,6 +557,38 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 return_value={"data": {"ticker": "NVDA", "filings": [], "excerpts": []}}):
             events = [event async for event in runtime.events(runtime.research, session_id, "What changed?")]
         self.assertEqual(events[-1][1][1], [])
+
+    async def test_failed_lookups_clear_prior_turn_citations(self):
+        cases = (
+            ("sec_figure_disclosures", {"figure": "Warren Buffett", "kind": "13f"},
+             "mcp_server.sec_figure_disclosures", None),
+            ("market_quote", {"symbol": "NVDA"}, "market_data.finnhub_quote", None),
+            ("sec_statement_visual", {"symbol": "NVDA", "statement": "income_statement", "line_items": ["revenue"]},
+             "adk_runtime.statement_visual", VisualTurn("line")),
+            ("market_price_chart", {"symbol": "NVDA", "start_date": "2025-01-01", "end_date": "2025-02-01"},
+             "adk_runtime.price_visual", VisualTurn("line", stock_price=True)),
+        )
+        runtime = AdkRuntime("sqlite+aiosqlite:///:memory:", "test", "global")
+        self.addAsyncCleanup(runtime.sessions.db_engine.dispose)
+        for name, args, provider, visual in cases:
+            with self.subTest(name=name):
+                responses = iter((types.Part.from_function_call(name=name, args=args),
+                                  types.Part(text="Evidence unavailable.")))
+
+                async def model(self, request, stream=False):
+                    yield LlmResponse(content=types.Content(role="model", parts=[next(responses)]))
+
+                session = await runtime.session(runtime.research, None)
+                state = await runtime.sessions.get_session(app_name=runtime.research.app_name,
+                                                            user_id=USER, session_id=session)
+                await runtime.sessions.append_event(state, Event(author="system", actions=EventActions(
+                    state_delta={"citations": [{"source": "Finnhub", "symbol": "MSFT"}]})))
+                with patch.object(Gemini, "generate_content_async", model), \
+                     patch(provider, side_effect=ValueError("Unavailable")) as read:
+                    events = [event async for event in runtime.events(runtime.research, session, "Refresh it.",
+                                                                     visual=visual)]
+                read.assert_called_once()
+                self.assertEqual(events[-1][1][1], [])
 
     async def test_proposal_overlaps_filings_and_fetches_quotes_afterward(self):
         runtime = AdkRuntime("sqlite+aiosqlite:///:memory:", "test", "global")

@@ -4,7 +4,7 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 import numpy as np
@@ -36,7 +36,8 @@ class FilingStoreTests(unittest.TestCase):
             "<p>ITEM 7. MANAGEMENT'S DISCUSSION</p><p>Operating margin improved.</p><p>ITEM 7A. MARKET RISK</p>"
         )
         filing = {"accession_number": ACCESSION, "filename": self.filename, "filing_date": "2023-11-03"}
-        client = Mock()
+        client = MagicMock()
+        client.__enter__.return_value = client
         client.models.embed_content.return_value = Mock(embeddings=[Mock(values=self.vector.tolist())])
         with (
             patch.dict(os.environ, {"SEC_RAG_READ_DSN": READ_DSN, "SEC_RAG_WRITE_DSN": WRITE_DSN}),
